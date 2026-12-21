@@ -101,10 +101,17 @@ def reserve_login_attempt(key, now):
         LOGIN_FAILURES[key] = failures + [now]
 
 
+def allowed_login_origins(request: Request):
+    origins = {str(request.base_url).rstrip("/")}
+    configured = os.environ.get("JOCKY_ALLOWED_ORIGIN", "")
+    origins.update(item.strip().rstrip("/") for item in configured.split(",") if item.strip())
+    return origins
+
+
 @app.post("/api/v1/auth/login")
 def login(body: Login, request: Request, response: Response):
     origin=request.headers.get("origin")
-    if origin and origin.rstrip("/") != str(request.base_url).rstrip("/"):
+    if origin and origin.rstrip("/") not in allowed_login_origins(request):
         raise HTTPException(403,"Cross-origin login denied")
     key=(request.client.host if request.client else "local", body.username)
     reserve_login_attempt(key, time.time())
