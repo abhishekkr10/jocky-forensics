@@ -31,25 +31,38 @@ def _restrict_first_login(path):
                     f"*{sid}:(F)", "*S-1-5-18:(F)", "*S-1-5-32-544:(F)"],
                    capture_output=True, text=True, check=True)
 
+def ensure_demo_user():
+    username = os.environ.get("JOCKY_DEMO_USER", "").strip()
+    password = os.environ.get("JOCKY_DEMO_PASSWORD", "")
+    if not username or not password:
+        return
+    with connection() as db:
+        existing = db.execute("SELECT id FROM users WHERE username=?", (username,)).fetchone()
+        if existing:
+            db.execute("UPDATE users SET password_hash=? WHERE id=?", (HASHER.hash(password), existing["id"]))
+        else:
+            db.execute("INSERT INTO users VALUES(?,?,?,?)", (str(uuid.uuid4()), username, HASHER.hash(password), "investigator"))
+
 def bootstrap():
     path = DATA / "first-login.txt"
     created = False
     try:
         with connection() as db:
-            if db.execute("SELECT 1 FROM users LIMIT 1").fetchone():
-                return
-            password = secrets.token_urlsafe(24)
-            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-            fd = os.open(path, flags, 0o600)
-            created = True
-            with os.fdopen(fd, "w", encoding="utf-8") as credential:
-                _restrict_first_login(path)
-                credential.write(f"Username: investigator\nPassword: {password}\nDelete this file after saving the credential.\n")
-            db.execute("INSERT INTO users VALUES(?,?,?,?)", (str(uuid.uuid4()), "investigator", HASHER.hash(password), "administrator"))
+            has_users = db.execute("SELECT 1 FROM users LIMIT 1").fetchone()
+            if not has_users:
+                password = secrets.token_urlsafe(24)
+                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+                fd = os.open(path, flags, 0o600)
+                created = True
+                with os.fdopen(fd, "w", encoding="utf-8") as credential:
+                    _restrict_first_login(path)
+                    credential.write(f"Username: investigator\nPassword: {password}\nDelete this file after saving the credential.\n")
+                db.execute("INSERT INTO users VALUES(?,?,?,?)", (str(uuid.uuid4()), "investigator", HASHER.hash(password), "administrator"))
     except Exception:
         if created:
             path.unlink(missing_ok=True)
         raise
+    ensure_demo_user()
 
 def clear_first_login_credential(username):
     if username == "investigator":
